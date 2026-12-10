@@ -8,6 +8,7 @@ import mimetypes
 import time
 import gc
 import importlib
+import inspect
 import numpy as np
 import tempfile
 import traceback
@@ -19,7 +20,7 @@ current_dir = str(Path(__file__).parent)
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
-from debug_print import _debug_print
+from debug_print import _debug_print, _debug_info
 
 # Глобальный кеш для модели (чтобы сохранять между прямыми вызовами)
 _model_caches = {
@@ -71,6 +72,94 @@ def _norm_default(value, default):
     except Exception:
         pass
     return value
+
+# load_mode: -1=AUTO, 0=NONE, 1=MMAP, 2=MLOCK, 3=MMAP_MLOCK, 4=DIRECT_IO.
+# lazy_mode: 0=OFF, 1=AUTO, 2=ON.
+_LOAD_MODE_NAMES = {
+    "auto": -1, "none": 0, "mmap": 1, "mlock": 2,
+    "mmap_mlock": 3, "direct_io": 4,
+}
+_LAZY_MODE_NAMES = {"off": 0, "auto": 1, "on": 2}
+_load_mode_support_cache = {}
+
+def _norm_enum_value(value, names, valid):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, int):
+        return value if value in valid else None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+        return value if value in valid else None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    head = text.split("=", 1)[0].strip()
+    try:
+        number = int(head)
+        return number if number in valid else None
+    except ValueError:
+        return names.get(text.replace("-", "_").replace(" ", "_"))
+
+def _llama_supports_load_mode(llama_cls):
+    if llama_cls is None:
+        return True
+    if llama_cls not in _load_mode_support_cache:
+        # Walk the MRO: subclasses like LlamaEmbedding forward **kwargs
+        # to Llama.__init__, so load_mode in a base class counts too.
+        supported = True
+        for klass in getattr(llama_cls, "__mro__", (llama_cls,)):
+            if klass is object:
+                continue
+            try:
+                params = inspect.signature(klass.__init__).parameters
+            except (TypeError, ValueError):
+                continue
+            if "load_mode" in params:
+                supported = True
+                break
+            supported = False
+        _load_mode_support_cache[llama_cls] = supported
+    return _load_mode_support_cache[llama_cls]
+
+def _load_mode_kwargs(config, llama_cls=None):
+    """
+    llama-cpp-python >= 0.4.x deprecated the legacy use_mmap/use_mlock
+    Llama options in favour of load_mode/lazy_mode and ignores the old
+    flags. Translate legacy preset keys so old configs keep working,
+    and fall back to the legacy flags on forks without load_mode.
+    """
+    debug = config.get("debug", True)
+    load_mode = _norm_enum_value(config.get("load_mode"), _LOAD_MODE_NAMES, {-1, 0, 1, 2, 3, 4})
+    lazy_mode = _norm_enum_value(config.get("lazy_mode"), _LAZY_MODE_NAMES, {0, 1, 2})
+
+    legacy = False
+    if load_mode is None and ("use_mmap" in config or "use_mlock" in config):
+        use_mmap = bool(config.get("use_mmap", False))
+        use_mlock = bool(config.get("use_mlock", False))
+        if use_mmap or use_mlock:
+            load_mode = 3 if (use_mmap and use_mlock) else (1 if use_mmap else 2)
+            legacy = True
+
+    if not _llama_supports_load_mode(llama_cls):
+        kwargs = {}
+        if load_mode is not None:
+            kwargs["use_mmap"] = load_mode in (1, 3)
+            kwargs["use_mlock"] = load_mode in (2, 3)
+        elif "use_mmap" in config or "use_mlock" in config:
+            kwargs["use_mmap"] = bool(config.get("use_mmap", False))
+            kwargs["use_mlock"] = bool(config.get("use_mlock", False))
+        return kwargs
+
+    kwargs = {}
+    if load_mode is not None:
+        kwargs["load_mode"] = load_mode
+        if legacy:
+            _debug_info(debug, "load_mode (legacy use_mmap/use_mlock translated)", text=f"load_mode={load_mode}", file=sys.stderr)
+    if lazy_mode is not None:
+        kwargs["lazy_mode"] = lazy_mode
+    return kwargs
 
 def _debug_calc_speed(result, exec_time):
     if exec_time == 0: 
@@ -881,7 +970,7 @@ def _load_tts_llm(config):
         # параметры для TTS (v0.4.0)
         "embeddings":   True,
         "pooling_type": config.get("pooling_type", LLAMA_POOLING_TYPE_NONE),
-        "use_mmap":     config.get("use_mmap", False),
+        **_load_mode_kwargs(config, Llama),
         "verbose":      verbose,
         "n_gpu_layers": config.get("n_gpu_layers", config.get("gpu_layers", -1)),
     }
@@ -1002,6 +1091,7 @@ def _load_text_embedder(config):
         "pooling_type": config.get("pooling_type", LLAMA_POOLING_TYPE_NONE),
         "n_seq_max":    config.get("n_seq_max", 1), #TODO сделать батчевый режим
         "kv_unified": True,
+        **_load_mode_kwargs(config, LlamaEmbedding),
     }
 
     # Пробрасываем кастомные параметры extra_llama_*
@@ -1154,6 +1244,7 @@ def _load_multimodal_embedder(config):
         "logits_all":    False,
         "n_seq_max":     config.get("n_seq_max", 1), #TODO сделать батчевый режим
         "kv_unified":    True,
+        **_load_mode_kwargs(config, Llama),
     }
 
     # Пробрасываем кастомные параметры extra_llama_*
@@ -1381,8 +1472,7 @@ def _load_llm(config, is_vision_model):
         "logits_all":            config.get("logits_all", False),
         "n_cpu_moe":             config.get("n_cpu_moe", 0),
         "cpu_moe":               config.get("cpu_moe", False),
-        "use_mmap":              config.get("use_mmap", False),
-        "use_mlock":             config.get("use_mlock", False),
+        **_load_mode_kwargs(config, Llama),
         "offload_kqv":           config.get("offload_kqv", True),
     }
 

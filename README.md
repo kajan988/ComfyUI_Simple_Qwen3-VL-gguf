@@ -486,8 +486,8 @@ Possible model configurations that can be passed to the `config_override` input.
 | offload_kqv | bool | True | Offload KV Cache to GPU. Turn OFF to save VRAM (will be slower). Prevents VRAM overflow |
 | type_k | dropdown/int | 1=F16 | KV-cache quantization type for Keys. Controls compression/quantization level. 💡 Some variants may not work with all model | 
 | type_v | dropdown/int | 1=F16 | KV-cache quantization type for Values. Same as type_k but for Value tensors | 
-| use_mmap | bool | False | Enable memory mapping for model loading. 💡 On Windows, it's often better to turn OFF for stability |
-| use_mlock | bool | False | Enable mlock. Lock model in RAM to prevent OS swapping. Uses more RAM but prevents page faults |
+| load_mode | dropdown/int | -1=AUTO | How llama.cpp loads model weights: `AUTO` (library default), `MMAP` (file-backed, pages on demand — pair with `lazy_mode=ON` for large per-layer embedding tables), `NONE` (buffered read into RAM), `MLOCK`/`MMAP_MLOCK` (lock pages in RAM), `DIRECT_IO`. Replaces the deprecated `use_mmap`/`use_mlock` toggles, which llama-cpp-python ≥0.4.x ignores; legacy keys in presets are translated automatically (`use_mmap → 1=MMAP`, `use_mlock → 2=MLOCK`, both → `3=MMAP_MLOCK`) |
+| lazy_mode | dropdown/int | 1=AUTO | Lazy reading of large tensors such as per-layer token embeddings: `ON` reads rows from disk on demand via mmap instead of keeping the whole tensor resident in RAM; `AUTO` enables it for tensors over 4 GiB; `OFF` always keeps them resident |
 | pool_size | int | 4194304 | Memory pool size for llama.cpp. Increase if you get ggml_new_object: not enough space |
 | logits_all | bool | False | Evaluate logits for ALL tokens (not just last one). Required for perplexity evaluation, but significantly increases VRAM and time |
 | swa_full | bool | False | Enable full Sliding Window Attention context. Required for some models (Mistral/Gemma) to prevent truncation |

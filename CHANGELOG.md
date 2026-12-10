@@ -1,5 +1,9 @@
 # Nightly
 
+## Memory loading (2026-12-09)
+- Replace the deprecated `use_mmap`/`use_mlock` configurator toggles with `load_mode` (`-1=AUTO`, `1=MMAP`, `0=NONE`, `3=MMAP_MLOCK`, `2=MLOCK`, `4=DIRECT_IO`) and `lazy_mode` (`1=AUTO`, `2=ON`, `0=OFF`) dropdowns in the Memory & Context group. llama-cpp-python ≥0.4.x ignores the legacy flags, so `MMAP` + lazy `ON` now actually takes effect (large per-layer embedding tables are read from disk on demand instead of staying resident in RAM).
+- Legacy `use_mmap`/`use_mlock` keys in existing presets are translated to `load_mode` in the backend; forks without `load_mode` support fall back to the legacy flags.
+
 ## Qwen4 (2026-12-05)
 - Require `llama-cpp-python>=0.4.10` (Qwen4 split target, external MTP and reasoning controls).
 - Add `chat_handler="qwen4"`: main GGUF with embedded PLE + mmproj, optional external MTP draft. Llama builds the generic MTMD handler from `chat_handler_kwargs`; media options stay on that handler.

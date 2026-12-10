@@ -25,8 +25,8 @@ _ADVANCED_DEFAULTS = {
     "n_keep": 256,
     "logits_all": False,
     "offload_kqv": True,
-    "use_mmap": False,
-    "use_mlock": False,
+    "load_mode": "-1=AUTO",
+    "lazy_mode": "1=AUTO",
     "pool_size": 4194304,
     "swa_full": False,
     "type_k": 1,          # "1=F16" -> 1
@@ -244,6 +244,24 @@ FLASH_ATTN_TYPES = {
     "1=ENABLED": 1,
 }
 
+# Option order keeps saved workflows degrading gracefully: a stored
+# boolean false (index 0) maps to AUTO and true (index 1) to MMAP,
+# matching the deprecated use_mmap widget these replace.
+LOAD_MODES = {
+    "-1=AUTO": -1,
+    "1=MMAP": 1,
+    "0=NONE": 0,
+    "3=MMAP_MLOCK": 3,
+    "2=MLOCK": 2,
+    "4=DIRECT_IO": 4,
+}
+
+LAZY_MODES = {
+    "1=AUTO": 1,
+    "2=ON": 2,
+    "0=OFF": 0,
+}
+
 SPECULATIVE_TYPES = {
     "0=NONE (Disabled)": 0,
     # Draft-family (Model-based)
@@ -383,13 +401,13 @@ class Qwen3VL_AdvancedConfig:
                     "default": "1=F16",
                     "tooltip": "KV-cache quantization type for V. Some variants may not work.",
                 }),
-                "use_mmap": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Enable mmap. On Windows it is often better to turn it off.",
+                "load_mode": (list(LOAD_MODES.keys()), {
+                    "default": "-1=AUTO",
+                    "tooltip": "How llama.cpp loads model weights. AUTO = library default. MMAP = file-backed, pages loaded on demand (pair with lazy_mode=ON for large per-layer embedding tables). NONE = buffered read into RAM. MLOCK variants lock pages in RAM. Replaces the deprecated use_mmap/use_mlock toggles (legacy preset keys are translated automatically).",
                 }),
-                "use_mlock": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Enable mlock. Lock model in RAM to prevent OS swapping.",
+                "lazy_mode": (list(LAZY_MODES.keys()), {
+                    "default": "1=AUTO",
+                    "tooltip": "Lazy reading of large tensors such as per-layer token embeddings: ON reads rows from disk on demand via mmap instead of keeping the whole tensor resident in RAM. AUTO enables it for tensors over 4 GiB.",
                 }),
                 "pool_size": ("INT", {
                     "default": 4194304,
@@ -1046,6 +1064,16 @@ class Qwen3VL_AdvancedConfig:
         def g(name, default=None):
             return kwargs.get(name, default)
 
+        def mode_int(name, modes, default_label):
+            value = g(name, default_label)
+            if isinstance(value, str):
+                return modes.get(value, modes[default_label])
+            if isinstance(value, bool):
+                return int(value)
+            if isinstance(value, int):
+                return value
+            return modes[default_label]
+
         # --------------------------------------------------------------
         # 1. base config
         # --------------------------------------------------------------
@@ -1069,8 +1097,8 @@ class Qwen3VL_AdvancedConfig:
             "n_keep": g("n_keep", 256),
             "logits_all": g("logits_all", False),
             "offload_kqv": g("offload_kqv", True),
-            "use_mmap": g("use_mmap", False),
-            "use_mlock": g("use_mlock", False),
+            "load_mode": mode_int("load_mode", LOAD_MODES, "-1=AUTO"),
+            "lazy_mode": mode_int("lazy_mode", LAZY_MODES, "1=AUTO"),
             "pool_size": g("pool_size", 4194304),
             "swa_full": g("swa_full", False),
             "type_k": GGML_TYPES.get(g("type_k", "1=F16"), 1),
