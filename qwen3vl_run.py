@@ -102,12 +102,13 @@ def _norm_enum_value(value, names, valid):
     except ValueError:
         return names.get(text.replace("-", "_").replace(" ", "_"))
 
-def _llama_supports_load_mode(llama_cls):
+def _llama_supports_param(llama_cls, param):
     if llama_cls is None:
         return True
-    if llama_cls not in _load_mode_support_cache:
+    key = (llama_cls, param)
+    if key not in _load_mode_support_cache:
         # Walk the MRO: subclasses like LlamaEmbedding forward **kwargs
-        # to Llama.__init__, so load_mode in a base class counts too.
+        # to Llama.__init__, so a param in a base class counts too.
         supported = True
         for klass in getattr(llama_cls, "__mro__", (llama_cls,)):
             if klass is object:
@@ -116,12 +117,15 @@ def _llama_supports_load_mode(llama_cls):
                 params = inspect.signature(klass.__init__).parameters
             except (TypeError, ValueError):
                 continue
-            if "load_mode" in params:
+            if param in params:
                 supported = True
                 break
             supported = False
-        _load_mode_support_cache[llama_cls] = supported
-    return _load_mode_support_cache[llama_cls]
+        _load_mode_support_cache[key] = supported
+    return _load_mode_support_cache[key]
+
+def _llama_supports_load_mode(llama_cls):
+    return _llama_supports_param(llama_cls, "load_mode")
 
 def _load_mode_kwargs(config, llama_cls=None):
     """
@@ -129,6 +133,11 @@ def _load_mode_kwargs(config, llama_cls=None):
     Llama options in favour of load_mode/lazy_mode and ignores the old
     flags. Translate legacy preset keys so old configs keep working,
     and fall back to the legacy flags on forks without load_mode.
+
+    Node defaults when a preset sets neither: load_mode=0 (NONE,
+    buffered direct read) and lazy_mode=2 (ON) — measured fastest with
+    ~50% lower VRAM reserve than MMAP on Windows/Qwen4. An explicit
+    load_mode/lazy_mode in the preset always wins over the defaults.
     """
     debug = config.get("debug", True)
     load_mode = _norm_enum_value(config.get("load_mode"), _LOAD_MODE_NAMES, {-1, 0, 1, 2, 3, 4})
@@ -142,22 +151,26 @@ def _load_mode_kwargs(config, llama_cls=None):
             load_mode = 3 if (use_mmap and use_mlock) else (1 if use_mmap else 2)
             legacy = True
 
-    if not _llama_supports_load_mode(llama_cls):
-        kwargs = {}
-        if load_mode is not None:
-            kwargs["use_mmap"] = load_mode in (1, 3)
-            kwargs["use_mlock"] = load_mode in (2, 3)
-        elif "use_mmap" in config or "use_mlock" in config:
-            kwargs["use_mmap"] = bool(config.get("use_mmap", False))
-            kwargs["use_mlock"] = bool(config.get("use_mlock", False))
-        return kwargs
+    defaulted = False
+    if load_mode is None:
+        load_mode = 0
+        defaulted = True
+    if lazy_mode is None:
+        lazy_mode = 2
+        defaulted = True
+    if defaulted:
+        _debug_info(debug, "load_mode (node default)", text=f"load_mode={load_mode}, lazy_mode={lazy_mode}", file=sys.stderr)
 
-    kwargs = {}
-    if load_mode is not None:
-        kwargs["load_mode"] = load_mode
-        if legacy:
-            _debug_info(debug, "load_mode (legacy use_mmap/use_mlock translated)", text=f"load_mode={load_mode}", file=sys.stderr)
-    if lazy_mode is not None:
+    if not _llama_supports_load_mode(llama_cls):
+        return {
+            "use_mmap": load_mode in (1, 3),
+            "use_mlock": load_mode in (2, 3),
+        }
+
+    kwargs = {"load_mode": load_mode}
+    if legacy:
+        _debug_info(debug, "load_mode (legacy use_mmap/use_mlock translated)", text=f"load_mode={load_mode}", file=sys.stderr)
+    if _llama_supports_param(llama_cls, "lazy_mode"):
         kwargs["lazy_mode"] = lazy_mode
     return kwargs
 

@@ -25,8 +25,8 @@ _ADVANCED_DEFAULTS = {
     "n_keep": 256,
     "logits_all": False,
     "offload_kqv": True,
-    "load_mode": "-1=AUTO",
-    "lazy_mode": "1=AUTO",
+    "load_mode": "0=NONE",
+    "lazy_mode": "2=ON",
     "pool_size": 4194304,
     "swa_full": False,
     "type_k": 1,          # "1=F16" -> 1
@@ -402,12 +402,12 @@ class Qwen3VL_AdvancedConfig:
                     "tooltip": "KV-cache quantization type for V. Some variants may not work.",
                 }),
                 "load_mode": (list(LOAD_MODES.keys()), {
-                    "default": "-1=AUTO",
-                    "tooltip": "How llama.cpp loads model weights. AUTO = library default. MMAP = file-backed, pages loaded on demand (pair with lazy_mode=ON for large per-layer embedding tables). NONE = buffered read into RAM. MLOCK variants lock pages in RAM. Replaces the deprecated use_mmap/use_mlock toggles (legacy preset keys are translated automatically).",
+                    "default": "0=NONE",
+                    "tooltip": "How llama.cpp loads model weights. NONE (default) = buffered direct read into backend buffers; measured fastest with ~50% lower VRAM reserve than MMAP on Windows. AUTO = library default. MMAP = file-backed, pages loaded on demand (near-instant start, but page faults during prefill). MLOCK variants lock pages in RAM. Replaces the deprecated use_mmap/use_mlock toggles (legacy preset keys are translated automatically).",
                 }),
                 "lazy_mode": (list(LAZY_MODES.keys()), {
-                    "default": "1=AUTO",
-                    "tooltip": "Lazy reading of large tensors such as per-layer token embeddings: ON reads rows from disk on demand via mmap instead of keeping the whole tensor resident in RAM. AUTO enables it for tensors over 4 GiB.",
+                    "default": "2=ON",
+                    "tooltip": "Lazy reading of large tensors such as per-layer token embeddings: ON (default) reads rows from disk on demand instead of keeping the whole tensor resident in RAM. AUTO enables it for tensors over 4 GiB. OFF keeps lazy tensors fully resident (fastest steady-state, +RAM).",
                 }),
                 "pool_size": ("INT", {
                     "default": 4194304,
@@ -1097,8 +1097,8 @@ class Qwen3VL_AdvancedConfig:
             "n_keep": g("n_keep", 256),
             "logits_all": g("logits_all", False),
             "offload_kqv": g("offload_kqv", True),
-            "load_mode": mode_int("load_mode", LOAD_MODES, "-1=AUTO"),
-            "lazy_mode": mode_int("lazy_mode", LAZY_MODES, "1=AUTO"),
+            "load_mode": mode_int("load_mode", LOAD_MODES, "0=NONE"),
+            "lazy_mode": mode_int("lazy_mode", LAZY_MODES, "2=ON"),
             "pool_size": g("pool_size", 4194304),
             "swa_full": g("swa_full", False),
             "type_k": GGML_TYPES.get(g("type_k", "1=F16"), 1),
